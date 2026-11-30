@@ -249,6 +249,19 @@ module.exports = async function run() {
     eq(plan.conflicts[0].row.d4, "7102");
   });
 
+  await test("--ytt-absent: YTT rows for men on no list, idempotent, a real stored result is a conflict", () => {
+    const existing = [
+      { d4: "7102", attempt: "2", series: "KH", date: "26 Nov 2026", pushups: "0", situps: "0", runTime: "0:00", score: "0" },
+      { d4: "7103", attempt: "2", series: "KH", date: "26 Nov 2026", pushups: "40", situps: "40", runTime: "11:00", score: "75" },
+      { d4: "7101", attempt: "1", series: "KH", date: "23 Sep 2026", pushups: "40", situps: "40", runTime: "11:00", score: "75" },
+    ];
+    const plan = P.planYtt({ people: [{ id: "7101" }, { id: "7102" }, { id: "7103" }], existing, series: "KH", attempt: "2", date: "26 Nov 2026" });
+    eq(plan.insert.map((x) => x.row), [{ id: "ippt-kh2-7101", d4: "7101", attempt: "2", date: "26 Nov 2026",
+      pushups: "0", situps: "0", runTime: "0:00", score: "0", series: "KH" }], "KH 1 result does not block a KH 2 YTT");
+    eq(plan.same.map((x) => x.row.d4), ["7102"]);
+    eq(plan.conflicts.map((x) => x.row.d4), ["7103"]);
+  });
+
   await test("the verification CSV quotes a comma in a name", () => {
     const rows = P.matchNames([row(1, "CHARLIE TWO")], ROSTER);
     rows[0].name = "TWO, CHARLIE";

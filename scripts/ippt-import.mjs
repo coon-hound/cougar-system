@@ -27,6 +27,7 @@
 //
 // Options: --series KH (default) | BMT, --pin D:IDX=4D (repeatable),
 // --replace (overwrite a different existing result for the same IPPT),
+// --ytt-absent (write a YTT row, 0/0/0:00/0, for every enlistee on no list),
 // --names (print names; off by default, the report gets pasted around).
 //
 // macOS only (Vision). Screenshots saved out of WhatsApp carry a
@@ -44,18 +45,19 @@ import vm from "node:vm";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
-  COLUMNS, gate, inferIndexes, matchNames, orientSheet, parseSheet, parseShot, planImport, reconcile, verificationCsv,
+  COLUMNS, gate, inferIndexes, matchNames, orientSheet, parseSheet, parseShot, planImport, planYtt, reconcile, verificationCsv,
 } from "./ippt-import-plan.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export function parseArgs(argv) {
-  const out = { dir: null, csv: null, apply: false, names: false, replace: false, series: "KH", attempt: null, date: null, pins: {} };
+  const out = { dir: null, csv: null, apply: false, names: false, replace: false, yttAbsent: false, series: "KH", attempt: null, date: null, pins: {} };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--apply") out.apply = true;
     else if (a === "--names") out.names = true;
     else if (a === "--replace") out.replace = true;
+    else if (a === "--ytt-absent") out.yttAbsent = true;
     else if (a === "--series") out.series = String(argv[++i] ?? "").toUpperCase();
     else if (a === "--attempt") out.attempt = String(argv[++i] ?? "");
     else if (a === "--date") out.date = String(argv[++i] ?? "");
@@ -201,7 +203,7 @@ function readSheet(file, stop) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if ((!args.dir && !args.csv) || !args.attempt || !args.date || !["KH", "BMT"].includes(args.series)) {
-    console.error('usage: DATABASE_URL=... node scripts/ippt-import.mjs (<dir> | --csv <file>) --attempt N --date "DD Mon YYYY" [--series KH|BMT] [--pin D:IDX=4D] [--replace] [--names] [--apply]');
+    console.error('usage: DATABASE_URL=... node scripts/ippt-import.mjs (<dir> | --csv <file>) --attempt N --date "DD Mon YYYY" [--series KH|BMT] [--pin D:IDX=4D] [--replace] [--ytt-absent] [--names] [--apply]');
     process.exitCode = 2; return;
   }
   if (!/^\d{2} [A-Z][a-z]{2} \d{4}$/.test(args.date)) throw new Error(`--date must look like "23 Sep 2026", got "${args.date}"`);
@@ -256,12 +258,22 @@ async function main() {
     for (const r of notReg) console.log(`    not registered  ${r.match?.d4 || "?"}${args.names ? ` ${r.match?.name || r.name}` : ""}`);
     for (const p of absent) console.log(`    on no list      ${p.id}${args.names ? ` ${p.name}` : ""}`);
 
+    const ytt = args.yttAbsent ? planYtt({ people: absent, existing, series: args.series, attempt: args.attempt, date: args.date }) : null;
+    if (ytt) {
+      console.log(`\n  --ytt-absent: YTT for the ${absent.length} on no list   write ${ytt.insert.length}   already YTT ${ytt.same.length}   conflicts ${ytt.conflicts.length}`);
+      for (const c of ytt.conflicts) {
+        console.log(`  CONFLICT   ${c.row.d4}: stored ${c.prev.pushups}/${c.prev.situps}/${c.prev.runTime}=${c.prev.score}, YTT would replace it`);
+        if (!args.replace) stop.push(`STORED ${c.row.d4}: a result is already stored for this IPPT; not marking him YTT (--replace to overwrite)`);
+      }
+    }
+
     if (stop.length) {
       console.log(`\nSTOPPED - ${stop.length} problem(s). Nothing was written.`);
       for (const s of stop) console.log("  " + s);
       process.exitCode = 1; return;
     }
-    const writes = [...plan.insert, ...(args.replace ? plan.conflicts : [])];
+    const writes = [...plan.insert, ...(args.replace ? plan.conflicts : []),
+      ...(ytt ? [...ytt.insert, ...(args.replace ? ytt.conflicts : [])] : [])];
     if (!writes.length) { console.log("\nNothing to write: every result is already stored."); return; }
     if (!args.apply) { console.log(`\nAll checks passed. Preview only - nothing was written. Add --apply to write ${writes.length} row(s).`); return; }
 

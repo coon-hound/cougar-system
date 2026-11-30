@@ -343,6 +343,28 @@ export function planImport({ rows, existing = [], series, attempt, date }) {
   return plan;
 }
 
+// --ytt-absent: an enlistee on the roster who is on no detail list gets a YTT
+// row for this IPPT (0 / 0 / 0:00 / 0, which the app shows as YTT), so the
+// result tables count him as yet to take this attempt. people: roster rows
+// ({id}) already filtered to enlistees absent from the sheet. Same shape as
+// planImport's insert/same/conflicts; a stored real result is a conflict.
+export function planYtt({ people, existing = [], series, attempt, date }) {
+  const plan = { insert: [], same: [], conflicts: [] };
+  const have = new Map(existing
+    .filter((e) => String(e.series) === series && String(+e.attempt) === String(+attempt))
+    .map((e) => [String(e.d4), e]));
+  for (const p of people) {
+    const d4 = String(p.id);
+    const out = { id: `ippt-${series.toLowerCase()}${+attempt}-${d4}`, d4, attempt: String(+attempt), date,
+      pushups: "0", situps: "0", runTime: "0:00", score: "0", series };
+    const prev = have.get(d4);
+    if (!prev) plan.insert.push({ row: out });
+    else if (["pushups", "situps", "runTime", "score", "date"].every((k) => String(prev[k]) === String(out[k]))) plan.same.push({ row: out });
+    else plan.conflicts.push({ row: out, prev });
+  }
+  return plan;
+}
+
 // The audit trail, one line per sheet row. It is what makes a recount
 // possible later: the tag is how the conducting staff will name the man.
 export function verificationCsv(rows) {
