@@ -27,7 +27,8 @@
 //
 // Options: --series KH (default) | BMT, --pin D:IDX=4D (repeatable),
 // --replace (overwrite a different existing result for the same IPPT),
-// --ytt-absent (write a YTT row, 0/0/0:00/0, for every enlistee on no list),
+// --ytt-absent (write a YTT row, 0/0/0:00/0, for every enlistee who did not
+// take it: Not Registered on a list, or on no list at all),
 // --names (print names; off by default, the report gets pasted around).
 //
 // macOS only (Vision). Screenshots saved out of WhatsApp carry a
@@ -221,7 +222,7 @@ async function main() {
        where deleted_at is null and position('@' in coalesce(d4, '')) = 0`).map((e) => ({ ...e, series: e.extra?.series }));
     const departed = await sql`select "id", "name" from roster where position('-out-' in "id") > 0`;
     matchNames(rows, roster, args.pins, departed);
-    const plan = planImport({ rows, existing, series: args.series, attempt: args.attempt, date: args.date });
+    const plan = planImport({ rows, existing, series: args.series, attempt: args.attempt, date: args.date, ytt: args.yttAbsent });
 
     fs.writeFileSync(path.join(dir, "reconciled.json"), JSON.stringify(rows, null, 1));
     const stamp = args.date.replace(/^(\d{2}) (\w{3}) \d{2}(\d{2})$/, (_, d, m, y) => `${d}${String("JanFebMarAprMayJunJulAugSepOctNovDec".indexOf(m) / 3 + 1).padStart(2, "0")}${y}`);
