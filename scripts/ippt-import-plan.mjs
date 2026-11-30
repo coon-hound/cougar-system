@@ -319,6 +319,10 @@ export function planImport({ rows, existing = [], series, attempt, date }) {
     if (r.status === "not-registered") { plan.excluded.push({ who, why: "not registered (did not take the test)", row: r }); continue; }
     if (r.rank && !ENLISTED.has(r.rank)) { plan.excluded.push({ who, why: `${r.rank}: commanders are not tracked in the IPPT tab`, row: r }); continue; }
     if (r.match?.departed) { plan.excluded.push({ who, why: `left the company (archived as ${r.match.departed})`, row: r }); continue; }
+    // A typed sheet can carry men from other units tested alongside the company
+    // (AMB, ALTI). One who matches the roster exactly is ours (an attachment);
+    // one who does not is not ours, and is listed rather than stopping the run.
+    if (!r.match?.d4 && r.unit && !/^40\s*SAR$/i.test(r.unit)) { plan.excluded.push({ who, why: `unit ${r.unit}, not on the roster`, row: r }); continue; }
     if (!r.match?.d4) { plan.unmatched.push({ who, why: r.match?.error || "unmatched", candidates: r.match?.candidates || [], row: r }); continue; }
     if (String(r.match.role).toLowerCase() === "commander") { plan.excluded.push({ who, why: "roster role is Commander", row: r }); continue; }
     const dns = r.status === "dns";
@@ -347,4 +351,129 @@ export function verificationCsv(rows) {
   const lines = rows.map((r) => [r.detail, r.idx, r.tag, r.rank, r.name, r.match?.d4, r.match?.name, r.match?.how || r.match?.error,
     r.status, r.pu, r.su, r.run, r.pts, r.ageGroup].map(q).join(","));
   return [head.join(","), ...lines].join("\n") + "\n";
+}
+
+// ── 6. A typed results sheet (CSV) in place of screenshots ──────────────────
+//
+// The conducting staff sometimes send the detail lists as a spreadsheet
+// ("Detail, S/N, NRIC No., Rank and Name, Unit, Age Grp, Trg Lvl, Tag No,
+// Situps, Points (situp), Pushups, Points (Pushup), 2.4KM Run, Points (2.4km
+// Run), Total IPPT Score, IPPT Rating, Did They Participate?"). It is already
+// typed, so there is no second read to reconcile; what it adds instead is the
+// man's age group and each station's points, so every result is checked
+// station by station against the official tables at the sheet's own age group.
+// The NRIC column is never read.
+
+// RFC 4180-ish: quoted fields, doubled quotes, CRLF. Enough for a sheet export.
+export function parseCsv(text) {
+  const rows = [];
+  let row = [], field = "", q = false;
+  const s = String(text).replace(/^﻿/, "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '"' && s[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') q = false;
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && s[i + 1] === "\n") i++;
+      row.push(field); rows.push(row); row = []; field = "";
+    } else field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+const SHEET_COLS = {
+  detail: /^detail$/, idx: /^s\/?n$/, rankName: /^rank\s*(and|&)\s*name$/, unit: /^unit$/,
+  ageGroup: /^age\s*gr(ou)?p$/, tag: /^tag\s*no/, su: /^sit-?\s*ups?$/, suPts: /^points\s*\(sit-?\s*ups?\)$/,
+  pu: /^push-?\s*ups?$/, puPts: /^points\s*\(push-?\s*ups?\)$/, run: /^2\.4\s*km(\s*run)?$/,
+  runPts: /^points\s*\(2\.4\s*km(\s*run)?\)$/, pts: /^total(\s*ippt)?\s*score$/, took: /^did they participate\??$/,
+};
+const RANK_RE = /^(PTE|REC|LCP|CPL|3SG|2SG|1SG|SSG|MSG|3WO|2WO|1WO|MWO|SWO|CWO|2LT|LTA|CPT|MAJ|ME\dT?)\s+/;
+
+// Returns { rows, problems } with rows in the reconciler's shape plus the
+// sheet's own ageGroup, unit and station points.
+export function parseSheet(text) {
+  const grid = parseCsv(text);
+  const problems = [];
+  const hi = grid.findIndex((r) => r.some((c) => /^detail$/i.test(c.trim())));
+  if (hi < 0) return { rows: [], problems: [{ key: "header", field: "header", why: 'no "Detail" header row' }] };
+  const head = grid[hi].map((c) => c.trim().toLowerCase());
+  const at = {};
+  for (const [k, re] of Object.entries(SHEET_COLS)) {
+    const i = head.findIndex((h) => re.test(h));
+    if (i < 0) problems.push({ key: "header", field: k, why: `no column matching ${re}` });
+    at[k] = i;
+  }
+  if (problems.length) return { rows: [], problems };
+  const NA = (v) => (/^(na|n\/a|-+|)$/i.test(String(v).trim()) ? "-" : String(v).trim());
+  const rows = [], seen = new Set();
+  for (const r of grid.slice(hi + 1)) {
+    const g = (k) => (r[at[k]] ?? "").trim();
+    if (!/^\d+$/.test(g("detail")) || !/^\d+$/.test(g("idx"))) continue;   // blank lines, "Best Pushups:" footer
+    const detail = +g("detail"), idx = +g("idx"), key = `${detail}:${idx}`;
+    if (seen.has(key)) problems.push({ key, field: "idx", why: "detail/S/N appears twice" });
+    seen.add(key);
+    const rn = g("rankName").replace(/\s+/g, " ").toUpperCase();
+    const rank = rn.match(RANK_RE)?.[1] || null;
+    const row = {
+      detail, idx, rank, name: rank ? rn.slice(rank.length).trim() : rn, unit: g("unit"),
+      sheetAgeGroup: /^\d+$/.test(g("ageGroup")) ? +g("ageGroup") : null, tag: g("tag") || null,
+      pu: normValue("pu", NA(g("pu"))), su: normValue("su", NA(g("su"))), run: normValue("run", NA(g("run"))),
+      puPts: NA(g("puPts")), suPts: NA(g("suPts")), runPts: NA(g("runPts")), pts: NA(g("pts")),
+    };
+    const took = g("took").toUpperCase();
+    const blank = [row.pu, row.su, row.run, row.pts].every((v) => v === "-");
+    if (took === "N") {
+      row.status = "not-registered"; row.pts = null;
+      if (!blank) problems.push({ key, field: "took", why: "marked as not participating but has results", values: [row.pu, row.su, row.run, row.pts] });
+    } else if (took === "Y") {
+      row.status = [row.pu, row.su, row.run].every((v) => v === "-") ? "dns" : "result";
+      if (row.status === "result" && !/^\d+$/.test(row.pts)) problems.push({ key, field: "pts", why: "a result with no total", values: [row.pts] });
+    } else problems.push({ key, field: "took", why: `"Did They Participate?" is "${took}", not Y or N` });
+    for (const f of ["pu", "su"]) if (row[f] !== "-" && !/^\d+$/.test(row[f])) problems.push({ key, field: f, why: "not a number", values: [row[f]] });
+    if (row.run !== "-" && !/^\d{2}:\d{2}$/.test(row.run)) problems.push({ key, field: "run", why: "not a mm:ss time", values: [row.run] });
+    if (row.status === "result" && !row.sheetAgeGroup) problems.push({ key, field: "ageGroup", why: "a result with no age group" });
+    rows.push(row);
+  }
+  if (!rows.length) problems.push({ key: "body", field: "rows", why: "no result rows under the header" });
+  return { rows, problems };
+}
+
+// The sheet's own cross-check: every station's points and the total, at the
+// sheet's age group. `full(ageGroup, pu, su, run)` returns the app's
+// { pushupScore, situpScore, runScore, total }. A mismatch is reported, never
+// corrected: the sheet's total is what gets written (owner's rule).
+export function gateSheet(rows, full) {
+  const failures = [];
+  for (const r of rows) {
+    if (r.status !== "result") continue;
+    const pu = r.pu === "-" ? 0 : +r.pu, su = r.su === "-" ? 0 : +r.su;
+    const c = full(r.sheetAgeGroup, pu, su, r.run === "-" ? null : r.run);
+    const want = { puPts: c.pushupScore, suPts: c.situpScore, runPts: c.runScore, pts: c.total };
+    const off = Object.entries(want).filter(([k, v]) => r[k] !== "-" && String(+r[k]) !== String(v ?? 0));
+    r.ageGroup = String(r.sheetAgeGroup);
+    if (off.length) failures.push({ key: `${r.detail}:${r.idx}`, row: r, off: off.map(([k, v]) => `${k} sheet ${r[k]} tables ${v ?? 0}`) });
+  }
+  return failures;
+}
+
+// Sheets have been sent with the Situps and Pushups headers (and their points
+// headers) swapped: the Nov 2026 KH sheet's "Situps" column held push-ups, as
+// its own "Best Pushups" footer and the tables both said. So the station
+// columns are not taken on their labels: both orientations are scored, and the
+// one the official tables reproduce wins. A tie, or a winner that still fails
+// more than a tenth of the results, stops the run.
+export function orientSheet(rows, full) {
+  const swap = (r) => ({ ...r, pu: r.su, su: r.pu, puPts: r.suPts, suPts: r.puPts });
+  const asIs = rows.map((r) => ({ ...r })), swapped = rows.map(swap);
+  const fa = gateSheet(asIs, full), fs = gateSheet(swapped, full);
+  const results = rows.filter((r) => r.status === "result").length;
+  const useSwap = fs.length < fa.length;
+  const pick = useSwap ? { rows: swapped, failures: fs } : { rows: asIs, failures: fa };
+  const ambiguous = fa.length === fs.length || pick.failures.length > results / 10;
+  return { ...pick, swapped: useSwap, ambiguous, counts: { asLabelled: fa.length, swapped: fs.length, results } };
 }

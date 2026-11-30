@@ -44,13 +44,13 @@ import vm from "node:vm";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
-  COLUMNS, gate, inferIndexes, matchNames, parseShot, planImport, reconcile, verificationCsv,
+  COLUMNS, gate, inferIndexes, matchNames, orientSheet, parseSheet, parseShot, planImport, reconcile, verificationCsv,
 } from "./ippt-import-plan.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export function parseArgs(argv) {
-  const out = { dir: null, apply: false, names: false, replace: false, series: "KH", attempt: null, date: null, pins: {} };
+  const out = { dir: null, csv: null, apply: false, names: false, replace: false, series: "KH", attempt: null, date: null, pins: {} };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--apply") out.apply = true;
@@ -59,6 +59,7 @@ export function parseArgs(argv) {
     else if (a === "--series") out.series = String(argv[++i] ?? "").toUpperCase();
     else if (a === "--attempt") out.attempt = String(argv[++i] ?? "");
     else if (a === "--date") out.date = String(argv[++i] ?? "");
+    else if (a === "--csv") out.csv = String(argv[++i] ?? "");
     else if (a === "--pin") {
       const m = String(argv[++i] ?? "").match(/^(\d+):(\d+)=(\d{4})$/);
       if (!m) throw new Error("--pin wants DETAIL:ROW=4D, e.g. 3:14=7105");
@@ -69,11 +70,14 @@ export function parseArgs(argv) {
 }
 
 // The app's own scoring, loaded the way index.html loads it (a classic script).
-export function loadScoring() {
+// By default (ageGroup, pu, su, run) -> total; { full: true } returns the whole
+// breakdown for any age group (the CSV path knows each man's group).
+export function loadScoring({ full = false } = {}) {
   const sandbox = { Math, String, Number };
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, "js/ippt-scoring.js"), "utf8"), sandbox);
   const AGE = { 1: 18, 2: 23, 3: 26 };   // any age inside the group
+  if (full) return (ag, pu, su, run) => sandbox.calculateIPPTScore(ag === 1 ? 18 : 20 + 3 * (ag - 1), pu, su, run || "0:00");
   return (ag, pu, su, run) => sandbox.calculateIPPTScore(AGE[ag], pu, su, run || "0:00").total;
 }
 
@@ -121,14 +125,9 @@ function imageSize(file) {
 
 const who = (r, names) => `D${r.detail} #${String(r.idx).padStart(2)}${names ? ` ${r.rank || ""} ${r.name || ""}` : ""}`;
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
-  if (!args.dir || !args.attempt || !args.date || !["KH", "BMT"].includes(args.series)) {
-    console.error('usage: DATABASE_URL=... node scripts/ippt-import.mjs <dir> --attempt N --date "DD Mon YYYY" [--series KH|BMT] [--pin D:IDX=4D] [--replace] [--names] [--apply]');
-    process.exitCode = 2; return;
-  }
-  if (!/^\d{2} [A-Z][a-z]{2} \d{4}$/.test(args.date)) throw new Error(`--date must look like "23 Sep 2026", got "${args.date}"`);
-  const dir = path.resolve(args.dir);
+// The screenshot path: two independent reads, reconciled, then the scoring
+// gate. Pushes anything that must stop the run onto `stop`.
+function readScreenshots(dir, stop) {
   const images = fs.readdirSync(dir).filter((f) => /\.(jpe?g|png)$/i.test(f) && !f.startsWith("crop-")).sort()
     .map((f) => path.join(dir, f));
   const visPath = path.join(dir, "visual.json");
@@ -173,13 +172,43 @@ async function main() {
   const ag = rows.filter((r) => r.ageGroup).reduce((m, r) => ({ ...m, [r.ageGroup]: (m[r.ageGroup] || 0) + 1 }), {});
   console.log(`Score cross-check: ${rows.filter((r) => r.status === "result").length - failures.length}/${rows.filter((r) => r.status === "result").length} results reproduce their printed total (age groups that fit: ${Object.entries(ag).map(([k, v]) => `AG${k} ${v}`).join(", ")})`);
 
-  const stop = [];
   for (const p of problems) stop.push(`READ   ${p.key} ${p.field}: ${p.why} ${JSON.stringify(p.values || "")}`);
   // The printed score is the single truth (owner's rule): it is what gets
   // written, always, and the tables never override it. A score the stations do
   // not re-derive is shown so the station READS get a second look against the
   // screenshot - it does not stop the import.
   for (const f of failures) console.log(`  CHECK  D${f.key.replace(":", " #")}: stations ${f.row.pu}/${f.row.su}/${f.row.run} give ${f.computed.map((c, i) => `AG${i + 1} ${c}`).join(" / ")}, the app printed ${f.row.pts}. ${f.row.pts} is what is written; re-check the station reads against the screenshot.`);
+  fs.rmSync(work, { recursive: true, force: true });
+  return rows;
+}
+
+// The typed-sheet path (CSV from the conducting staff). No OCR: the sheet is
+// already text. Its own age groups and station points are checked against the
+// official tables, in whichever column orientation the tables reproduce.
+function readSheet(file, stop) {
+  const { rows, problems } = parseSheet(fs.readFileSync(file, "utf8"));
+  for (const p of problems) stop.push(`SHEET  ${p.key} ${p.field}: ${p.why} ${JSON.stringify(p.values || "")}`);
+  const counts = rows.reduce((m, r) => ({ ...m, [r.status]: (m[r.status] || 0) + 1 }), {});
+  console.log(`Sheet: ${rows.length} rows in ${new Set(rows.map((r) => r.detail)).size} details (${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+  const o = orientSheet(rows, loadScoring({ full: true }));
+  console.log(`Station check: as labelled ${o.counts.asLabelled}, Situps/Pushups swapped ${o.counts.swapped} of ${o.counts.results} results fail the tables.`);
+  if (o.swapped) console.log("  >> The sheet's Situps and Pushups columns are SWAPPED: reading the first station column as push-ups.");
+  if (o.ambiguous) stop.push("SHEET  station columns: neither orientation reproduces the sheet's points; check the sheet by hand");
+  for (const f of o.failures) console.log(`  CHECK  D${f.key.replace(":", " #")} AG${f.row.sheetAgeGroup} ${f.row.pu}/${f.row.su}/${f.row.run}: ${f.off.join("; ")}. The sheet total ${f.row.pts} is what is written.`);
+  return o.rows;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if ((!args.dir && !args.csv) || !args.attempt || !args.date || !["KH", "BMT"].includes(args.series)) {
+    console.error('usage: DATABASE_URL=... node scripts/ippt-import.mjs (<dir> | --csv <file>) --attempt N --date "DD Mon YYYY" [--series KH|BMT] [--pin D:IDX=4D] [--replace] [--names] [--apply]');
+    process.exitCode = 2; return;
+  }
+  if (!/^\d{2} [A-Z][a-z]{2} \d{4}$/.test(args.date)) throw new Error(`--date must look like "23 Sep 2026", got "${args.date}"`);
+  const stop = [];
+  // Outputs (reconciled.json, the verification CSV) land next to the input.
+  const dir = args.csv ? path.dirname(path.resolve(args.csv)) : path.resolve(args.dir);
+  const rows = args.csv ? readSheet(path.resolve(args.csv), stop) : readScreenshots(dir, stop);
 
   // ── Match to the roster, plan, report ──
   const { default: postgres } = await import("postgres");
@@ -196,6 +225,14 @@ async function main() {
     const stamp = args.date.replace(/^(\d{2}) (\w{3}) \d{2}(\d{2})$/, (_, d, m, y) => `${d}${String("JanFebMarAprMayJunJulAugSepOctNovDec".indexOf(m) / 3 + 1).padStart(2, "0")}${y}`);
     fs.writeFileSync(path.join(dir, `ippt_${stamp}_verification.csv`), verificationCsv(rows));
 
+    // What is already stored, so the attempt number can be checked against it.
+    const sessions = new Map();
+    for (const e of existing) {
+      const k = `${e.series || "?"} ${+e.attempt}`;
+      const x = sessions.get(k) || sessions.set(k, { n: 0, dates: new Set() }).get(k);
+      x.n++; x.dates.add(e.date);
+    }
+    console.log(`\nAlready stored: ${[...sessions].filter(([k]) => k.startsWith(args.series)).map(([k, v]) => `${k} (${[...v.dates].join("/")}, ${v.n})`).join("; ") || "none in this series"}`);
     console.log(`\nIPPT ${args.series} ${args.attempt}, ${args.date}`);
     console.log(`  import ${plan.insert.length}   already identical ${plan.same.length}   conflicts ${plan.conflicts.length}   excluded ${plan.excluded.length}   unmatched ${plan.unmatched.length}`);
     for (const x of plan.excluded) console.log(`  excluded   ${args.names ? x.who : x.who.replace(/ \S+ .*$/, "")}: ${x.why}`);
@@ -248,7 +285,6 @@ async function main() {
     console.log(`\nAPPLIED. ${written} IPPT row(s) written, IPPT rev bumped.`);
   } finally {
     await sql.end({ timeout: 5 });
-    fs.rmSync(work, { recursive: true, force: true });
   }
 }
 

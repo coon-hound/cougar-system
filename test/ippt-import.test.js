@@ -254,4 +254,75 @@ module.exports = async function run() {
     rows[0].name = "TWO, CHARLIE";
     ok(P.verificationCsv(rows).includes('"TWO, CHARLIE"'));
   });
+
+  suite("ippt import - a typed results sheet (CSV) in place of screenshots");
+
+  const HEAD = "Detail,S/N,NRIC No.,Rank and Name,Unit,Age Grp,Trg Lvl,Tag No,Situps,Points (situp),Pushups,Points (Pushup),2.4KM Run,Points (2.4km Run) ,Total IPPT Score,IPPT Rating,Did They Participate? ";
+  // Invented people. Station columns in the order given, points from the tables.
+  const sheet = (lines) => [HEAD, ...lines, ",,,,,,,,,,,,,,", "Best Pushups:,,61,,,,,,,,,,,,"].join("\r\n");
+  const full = (ag, pu, su, run) => S.calculateIPPTScore(ag === 1 ? 18 : 20 + 3 * (ag - 1), pu, su, run || "0:00");
+  const line = (d, i, name, ag, first, second, run, took = "Y") => {
+    if (took === "N") return `${d},${i},000X,"PTE ${name}",40 SAR,${ag},1,0${i},NA,NA,NA,NA,NA,NA,NA,NA,N`;
+    const c = full(ag, first, second, run);   // first column is push-ups in truth
+    return `${d},${i},000X,"PTE ${name}",40 SAR,${ag},1,0${i},${first},${c.pushupScore},${second},${c.situpScore},${run},${c.runScore},${c.total},X,Y`;
+  };
+
+  await test("parses quoted names, skips footer rows, and never reads the NRIC column", () => {
+    const { rows, problems } = P.parseSheet(sheet([line(1, 1, "ONE, ALPHA", 1, 52, 58, "09:52"), line(1, 2, "TWO BRAVO", 2, 0, 0, "", "N")]));
+    eq(problems, []);
+    eq(rows.length, 2);
+    eq([rows[0].rank, rows[0].name, rows[0].sheetAgeGroup, rows[0].status], ["PTE", "ONE, ALPHA", 1, "result"]);
+    eq(rows[1].status, "not-registered");
+    ok(!JSON.stringify(rows).includes("000X"), "NRIC must not reach a row");
+  });
+
+  await test("swapped Situps/Pushups headers are detected by the tables, not trusted", () => {
+    // The first station column holds push-ups (as on the Nov 2026 sheet) but is headed "Situps".
+    const lines = [[37, 43, "15:18"], [28, 45, "11:56"], [20, 40, "12:39"], [44, 35, "12:03"], [42, 27, "12:10"]]
+      .map(([a, b, r], i) => line(1, i + 1, `MAN ${"ABCDE"[i]}`, 1, a, b, r));
+    const { rows } = P.parseSheet(sheet(lines));
+    const o = P.orientSheet(rows, full);
+    eq([o.swapped, o.ambiguous, o.failures.length], [true, false, 0]);
+    eq([o.rows[0].pu, o.rows[0].su], ["37", "43"]);
+  });
+
+  await test("a sheet whose labels are right is left alone", () => {
+    const H2 = HEAD.replace("Situps,Points (situp),Pushups,Points (Pushup)", "Pushups,Points (Pushup),Situps,Points (situp)");
+    const text = sheet([line(1, 1, "MAN A", 1, 37, 43, "15:18"), line(1, 2, "MAN B", 1, 20, 40, "12:39")]).replace(HEAD, H2);
+    const o = P.orientSheet(P.parseSheet(text).rows, full);
+    eq([o.swapped, o.failures.length], [false, 0]);
+    eq(o.rows[0].pu, "37");
+  });
+
+  await test("a row marked N that carries results, or a result with no total, stops the run", () => {
+    const bad1 = line(1, 1, "MAN A", 1, 37, 43, "15:18").replace(/,Y$/, ",N");
+    const bad2 = line(1, 2, "MAN B", 1, 37, 43, "15:18").replace(/,(\d+),X,Y$/, ",NA,X,Y");
+    const { problems } = P.parseSheet(sheet([bad1, bad2]));
+    eq(problems.map((p) => `${p.key} ${p.field}`).sort(), ["1:1 took", "1:2 pts"]);
+  });
+
+  await test("a missing column stops the parse", () => {
+    const { rows, problems } = P.parseSheet(sheet([]).replace("Age Grp,", "Age,"));
+    eq(rows.length, 0);
+    ok(problems.some((p) => p.field === "ageGroup"));
+  });
+
+  await test("sheet rows plan like screenshot rows: ME ranks excluded, N writes nothing", () => {
+    const text = sheet([line(1, 1, "ALPHA ONE BIN BRAVO", 1, 37, 43, "15:18"), line(1, 2, "CHARLIE TWO", 1, 0, 0, "", "N"),
+      line(1, 3, "DELTA THREE", 1, 30, 30, "13:00").replace("PTE DELTA", "ME1T DELTA")]);
+    const { rows } = P.orientSheet(P.parseSheet(text).rows, full);
+    const plan = P.planImport({ rows: P.matchNames(rows, ROSTER), existing: [], series: "KH", attempt: "2", date: "26 Nov 2026" });
+    eq(plan.insert.map((x) => x.row.d4), ["7101"]);
+    eq(plan.excluded.length, 2);
+  });
+
+  await test("another unit's man is excluded when not on the roster, imported when he is", () => {
+    const text = sheet([line(1, 1, "ALPHA ONE BIN BRAVO", 1, 37, 43, "15:18").replace("40 SAR", "AMB"),
+      line(1, 2, "ZULU NINE", 1, 37, 43, "15:18").replace("40 SAR", "AMB"), line(1, 3, "YANKEE EIGHT", 1, 37, 43, "15:18")]);
+    const { rows } = P.orientSheet(P.parseSheet(text).rows, full);
+    const plan = P.planImport({ rows: P.matchNames(rows, ROSTER), existing: [], series: "KH", attempt: "2", date: "26 Nov 2026" });
+    eq(plan.insert.map((x) => x.row.d4), ["7101"]);
+    eq(plan.excluded.map((x) => x.why), ["unit AMB, not on the roster"]);
+    eq(plan.unmatched.length, 1, "a 40 SAR man off the roster still stops the run");
+  });
 };

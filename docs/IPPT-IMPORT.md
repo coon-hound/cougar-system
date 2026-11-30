@@ -104,6 +104,29 @@ DATABASE_URL=... node scripts/ippt-import.mjs ipptKH1 --attempt 1 --date "23 Sep
 One transaction, then `bump_rev('IPPT')` so every phone pulls the new rows on its next poll.
 Deploy the frontend that knows about `series` BEFORE the first KH import, or phones on the old build show KH 1 beside BMT 1 as one "IPPT 1".
 
+## When the results come as a spreadsheet (CSV)
+
+Sometimes the conducting staff send the detail lists as a sheet (`Detail, S/N, NRIC No., Rank and Name, Unit, Age Grp, ..., Total IPPT Score, Did They Participate?`) instead of screenshots.
+The sheet is already text, so there is no OCR and no visual read:
+
+```bash
+~/.cougar-reseat/prod.sh ippt-import --csv ~/.cougar-reseat/ippt-kh2.csv --attempt 2 --date "26 Nov 2026"
+```
+
+Keep the CSV in `~/.cougar-reseat/`, not in the repo: it carries names and NRIC suffixes. The NRIC column is never read.
+`reconciled.json` and the verification CSV are written next to it.
+
+What replaces the two-read check:
+
+- The sheet gives each man's age group and each station's points, so every result is scored station by station at its own age group.
+- **The station headers are not trusted.** The 26 Nov 2026 sheet had `Situps` and `Pushups` swapped (its own "Best Pushups" footer read from the `Situps` column): 13 of 75 results failed the tables as labelled, 1 of 75 swapped.
+  The script scores both orientations, uses the one the tables reproduce, and says so; a tie, or more than a tenth failing either way, stops the run.
+- `Did They Participate? = N` is treated as Not Registered (nothing written). `N` with numbers, or `Y` with no total, stops the run.
+- Men from another unit (`Unit` not `40 SAR`) who do not match the roster exactly are excluded, not stopped on. A `40 SAR` man off the roster still stops the run.
+
+Everything after the read - name matching, the closed set, the plan, `--pin`, `--replace`, `--apply` - is the same as for screenshots.
+The preview also lists the IPPTs already stored in the series, to check `--attempt` against.
+
 ## Recounts
 
 When the conducting staff recount a station, find the man by his tag in the verification CSV, then edit his row in the app (IPPT tab, the pencil on his row).
