@@ -329,6 +329,17 @@ module.exports = async function run() {
     eq(plan.excluded.length, 2);
   });
 
+  await test("--ytt-absent: a Not Registered enlistee is written as YTT, a Not Registered commander still excluded", () => {
+    const text = sheet([line(1, 1, "ALPHA ONE BIN BRAVO", 1, 37, 43, "15:18"), line(1, 2, "CHARLIE TWO", 1, 0, 0, "", "N"),
+      line(1, 3, "DELTA THREE", 1, 0, 0, "", "N").replace("PTE DELTA", "ME1T DELTA")]);
+    const { rows } = P.orientSheet(P.parseSheet(text).rows, full);
+    const plan = P.planImport({ rows: P.matchNames(rows, ROSTER), existing: [], series: "KH", attempt: "2", date: "26 Nov 2026", ytt: true });
+    eq(plan.insert.map((x) => x.row.d4), ["7101", "7102"]);
+    const y = plan.insert[1].row;
+    eq([y.pushups, y.situps, y.runTime, y.score], ["0", "0", "0:00", "0"]);
+    eq(plan.excluded.map((x) => x.why), ["ME1T: commanders are not tracked in the IPPT tab"]);
+  });
+
   await test("another unit's man is excluded when not on the roster, imported when he is", () => {
     const text = sheet([line(1, 1, "ALPHA ONE BIN BRAVO", 1, 37, 43, "15:18").replace("40 SAR", "AMB"),
       line(1, 2, "ZULU NINE", 1, 37, 43, "15:18").replace("40 SAR", "AMB"), line(1, 3, "YANKEE EIGHT", 1, 37, 43, "15:18")]);

@@ -309,14 +309,16 @@ const ENLISTED = new Set(["PTE", "REC", "LCP", "CPL"]);
 
 // existing: live IPPT rows ({id, d4, attempt, series, ...}) for the idempotency
 // check. Returns { insert, skip, conflicts, excluded, unmatched }.
-export function planImport({ rows, existing = [], series, attempt, date }) {
+// ytt: a Not Registered man is written as YTT (0 / 0 / 0:00 / 0) instead of
+// being left out, after the same rank / unit / roster checks as a result.
+export function planImport({ rows, existing = [], series, attempt, date, ytt = false }) {
   const plan = { insert: [], same: [], conflicts: [], excluded: [], unmatched: [] };
   const have = new Map(existing
     .filter((e) => String(e.series) === series && String(+e.attempt) === String(+attempt))
     .map((e) => [String(e.d4), e]));
   for (const r of rows) {
     const who = `D${r.detail} #${r.idx} ${r.rank || "?"} ${r.name || "?"}`;
-    if (r.status === "not-registered") { plan.excluded.push({ who, why: "not registered (did not take the test)", row: r }); continue; }
+    if (r.status === "not-registered" && !ytt) { plan.excluded.push({ who, why: "not registered (did not take the test)", row: r }); continue; }
     if (r.rank && !ENLISTED.has(r.rank)) { plan.excluded.push({ who, why: `${r.rank}: commanders are not tracked in the IPPT tab`, row: r }); continue; }
     if (r.match?.departed) { plan.excluded.push({ who, why: `left the company (archived as ${r.match.departed})`, row: r }); continue; }
     // A typed sheet can carry men from other units tested alongside the company
@@ -325,7 +327,7 @@ export function planImport({ rows, existing = [], series, attempt, date }) {
     if (!r.match?.d4 && r.unit && !/^40\s*SAR$/i.test(r.unit)) { plan.excluded.push({ who, why: `unit ${r.unit}, not on the roster`, row: r }); continue; }
     if (!r.match?.d4) { plan.unmatched.push({ who, why: r.match?.error || "unmatched", candidates: r.match?.candidates || [], row: r }); continue; }
     if (String(r.match.role).toLowerCase() === "commander") { plan.excluded.push({ who, why: "roster role is Commander", row: r }); continue; }
-    const dns = r.status === "dns";
+    const dns = r.status === "dns" || r.status === "not-registered";
     const out = {
       id: `ippt-${series.toLowerCase()}${+attempt}-${r.match.d4}`,
       d4: r.match.d4, attempt: String(+attempt), date,

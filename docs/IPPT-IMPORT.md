@@ -88,7 +88,7 @@ A man who genuinely is not the roster man is a different matter: never pin a nea
 |---|---|
 | A result | `pushups`, `situps`, `runTime` as printed, `score` = the printed total |
 | Registered but no station done (`- - -`, 0 pts) | `0 / 0 / 0:00 / 0`, which the app shows as YTT |
-| Not Registered | nothing; the man appears in the YTT chase list |
+| Not Registered | nothing; the man appears in the YTT chase list. With `--ytt-absent`, `0 / 0 / 0:00 / 0` (YTT) |
 | On no detail list at all (with `--ytt-absent`) | `0 / 0 / 0:00 / 0` (YTT) for each enlistee the closed-set report lists as "on no list" |
 | A commander (3SG, 2SG, 2LT, ...) | nothing, listed as excluded |
 | A man who has left (archived with `-out-`) | nothing, listed as excluded |
