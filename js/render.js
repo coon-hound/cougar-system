@@ -2412,7 +2412,7 @@ function ipptSeriesSection(series, rows, aggMode) {
   const attemptScoped = attemptFilter ? rows.filter(e => +e.attempt === attemptFilter) : rows;
 
   // Aggregate one entry per recruit (latest or best) for the stats/charts/
-  // leaderboard. The underlying table below still shows every row.
+  // leaderboard, and in best mode for the table too.
   const aggregated = aggregateIPPT(attemptScoped, aggMode);
   const stats = computeIPPTStats(aggregated);
 
@@ -2489,7 +2489,14 @@ function ipptSeriesSection(series, rows, aggMode) {
 
   const personRow = (d4, right) => `<div onclick="openPersonIPPT('${d4}')" style="cursor:pointer;font-size:11px;padding:6px 8px;border-radius:4px;background:var(--surface2);display:flex;justify-content:space-between;gap:8px;align-items:center">
     <span>${displayId(d4) ? `<span class="mono" style="color:var(--accent);font-weight:700">${displayId(d4)}</span> ` : ""}${displayPersonLabel(d4)}</span>${right}</div>`;
-  const tableRows = attemptScoped.slice().sort((a, b) => ipptOrderKey(a) - ipptOrderKey(b) || String(a.d4).localeCompare(String(b.d4)));
+  // Best mode turns the table into one row per recruit, his best result in
+  // the conduct scope, highest score first (YTT last). Latest mode keeps every
+  // row in conduct order, since that is where past results get edited.
+  const showBest = aggMode === "best";
+  const yttLast = e => isYTT(e) ? -1 : (+e.score || 0);
+  const tableRows = showBest
+    ? aggregated.slice().sort((a, b) => yttLast(b) - yttLast(a) || String(a.d4).localeCompare(String(b.d4)))
+    : attemptScoped.slice().sort((a, b) => ipptOrderKey(a) - ipptOrderKey(b) || String(a.d4).localeCompare(String(b.d4)));
 
   const html = `
     ${attempts.length > 1 ? `<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
@@ -2584,7 +2591,8 @@ function ipptSeriesSection(series, rows, aggMode) {
       <div class="chart-box" style="height:360px"><canvas id="chart-ippt-${k}-awardmix"></canvas></div>
     </div>` : ""}
 
-    ${tableRows.length ? `<div class="table-wrap"><table><thead><tr><th>4D</th><th>Name</th><th>IPPT</th><th>Date</th><th>PU</th><th>SU</th><th>2.4km</th><th>Score</th><th>Award</th><th></th></tr></thead><tbody>
+    ${tableRows.length ? `<h3 class="ippt-table-title" data-ippt-table="${showBest ? "best" : "all"}">${showBest ? "Best result per recruit" : "All results"} <span>${tableRows.length} ${showBest ? `recruit${tableRows.length === 1 ? "" : "s"}${attemptFilter ? ` · ${L(attemptFilter)}` : ""}` : `result${tableRows.length === 1 ? "" : "s"}`}</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>4D</th><th>Name</th><th>IPPT</th><th>Date</th><th>PU</th><th>SU</th><th>2.4km</th><th>Score</th><th>Award</th><th></th></tr></thead><tbody>
     ${tableRows.map(i => `<tr><td class="mono" style="font-weight:700">${displayId(i.d4)}</td><td style="text-align:left">${displayPersonLabel(i.d4)}</td><td style="white-space:nowrap">${L(i.attempt)}</td><td style="white-space:nowrap">${displayDateToISO(i.date) ? isoToShortDate(displayDateToISO(i.date)) : (i.date || "—")}</td><td>${i.pushups}</td><td>${i.situps}</td><td>${i.runTime}</td><td style="font-weight:700;font-size:15px;cursor:pointer" onclick="openPersonIPPT('${i.d4}')" title="IPPT history and best per station">${isYTT(i) ? '<span style="color:var(--muted)">—</span>' : i.score}</td><td>${ipptAwardBadge(i)}</td><td style="white-space:nowrap"><button class="btn btn-icon" onclick="openIPPTForm('${i.id}')" title="Edit">✎</button> <button class="btn btn-icon btn-danger" onclick="deleteEntry('ippt', '${i.id}', 'IPPT entry')" title="Delete">✕</button></td></tr>`).join("")}
     </tbody></table></div>` : `<div class="empty-state">No results${attemptFilter ? ` for ${L(attemptFilter)}` : ""}${isFilterActive() ? ` in ${filterLabel()}` : ""}.</div>`}`;
 

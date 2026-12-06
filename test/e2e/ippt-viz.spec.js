@@ -217,3 +217,34 @@ test("a person's profile shows his best per station, each from the IPPT it came 
   await expect(stat("2.4km")).toContainText(expected.run);
   await expect(stat("2.4km")).toContainText(expected.runFrom);
 });
+
+test("Best turns the results table into each man's best, top score first; Latest brings every row back", async ({ page }) => {
+  await gotoIPPT(page);
+  await openBMT(page);
+  const bmt = page.locator(BMT);
+  await expect(bmt.locator('[data-ippt-table="all"]')).toContainText("15 results");
+  await expect(bmt.locator("table tbody tr")).toHaveCount(15);
+
+  await page.locator(".role-btn", { hasText: /^Best$/ }).click();
+  await expect(bmt.locator('[data-ippt-table="best"]')).toContainText("Best result per recruit");
+  await expect(bmt.locator('[data-ippt-table="best"]')).toContainText("6 recruits");
+  const rows = bmt.locator("table tbody tr");
+  await expect(rows).toHaveCount(6);
+  // BMT bests: 1401 85 (BMT 3), 1403 80 (BMT 1), 1402 78, 2401 76, 2402 62, then 2403 YTT last.
+  const ids = await rows.locator("td:first-child").allInnerTexts();
+  expect(ids.map((s) => s.trim())).toEqual(["1401", "1403", "1402", "2401", "2402", "2403"]);
+  await expect(rows.nth(0)).toContainText("BMT 3");
+  await expect(rows.nth(0)).toContainText("85");
+  await expect(rows.nth(1)).toContainText("BMT 1");
+  await expect(rows.nth(1)).toContainText("80");
+  // KH: one row per man there too.
+  await expect(page.locator(`${KH} table tbody tr`)).toHaveCount(4);
+
+  // A conduct filter scopes the best to that conduct.
+  await bmt.locator(".role-btn", { hasText: /^BMT 2$/ }).click();
+  await expect(bmt.locator('[data-ippt-table="best"]')).toContainText("BMT 2");
+
+  await page.locator(".role-btn", { hasText: /^Latest$/ }).click();
+  await bmt.locator(".role-btn", { hasText: /^All$/ }).click();
+  await expect(bmt.locator("table tbody tr")).toHaveCount(15);
+});
