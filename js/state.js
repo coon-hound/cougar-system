@@ -420,8 +420,8 @@ const STATE = {
   duty: [],
   // IPPT stats aggregation: "latest" (most recent attempt per recruit) or
   // "best" (highest-scoring attempt). Drives the IPPT tab's stats row, charts,
-  // and leaderboard. Does NOT affect the underlying table — that always
-  // shows every row.
+  // and leaderboard. In "best" mode the results table also shows one row per
+  // recruit (his best); "latest" keeps every row.
   ipptAggMode: localStorage.getItem(IPPT_AGG_KEY) === "best" ? "best" : "latest",
   // Per-device record of which recruits have already had a fitness report
   // emailed to them. Drives the "skip already sent" default on bulk send so

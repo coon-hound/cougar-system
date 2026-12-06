@@ -9,7 +9,7 @@
 // To ship notes for a new release: bump APP_VERSION + the ?v= in index.html,
 // then prepend a new entry to PATCH_NOTES (newest first) describing what changed.
 
-const APP_VERSION = 175;
+const APP_VERSION = 176;
 
 // Its own localStorage key (NOT inside STORAGE_KEY) so a data-cache "Clear cache"
 // doesn't wipe it and re-trigger the popup — same convention as DIRTY_KEY /
@@ -20,6 +20,16 @@ const SEEN_VERSION_KEY = "cougar-seen-version";
 // only entries with v > lastSeen are shown. `items` is a list of plain strings
 // (or {t, d} for a titled line with a description).
 const PATCH_NOTES = [
+  {
+    v: 176,
+    date: "6 Dec 2026",
+    title: "IPPT: Best shows everyone's best",
+    intro: "On the IPPT tab, tapping Best now lists every man's best result, not just the stats.",
+    items: [
+      { t: "★ One row per man", d: "With Best on, the results table shows each man once, with his highest score and which IPPT it came from, top score first. Anyone still YTT is at the bottom." },
+      { t: "↺ Latest keeps every result", d: "Tap Latest to see every result again, in IPPT order, to edit or delete one." }
+    ]
+  },
   {
     v: 175,
     date: "16 Nov 2026",
