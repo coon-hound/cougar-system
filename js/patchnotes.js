@@ -9,7 +9,7 @@
 // To ship notes for a new release: bump APP_VERSION + the ?v= in index.html,
 // then prepend a new entry to PATCH_NOTES (newest first) describing what changed.
 
-const APP_VERSION = 176;
+const APP_VERSION = 178;
 
 // Its own localStorage key (NOT inside STORAGE_KEY) so a data-cache "Clear cache"
 // doesn't wipe it and re-trigger the popup — same convention as DIRTY_KEY /
@@ -20,6 +20,15 @@ const SEEN_VERSION_KEY = "cougar-seen-version";
 // only entries with v > lastSeen are shown. `items` is a list of plain strings
 // (or {t, d} for a titled line with a description).
 const PATCH_NOTES = [
+  {
+    v: 178,
+    date: "16 Dec 2026",
+    title: "Parade state: MA book-outs go under OTHERS",
+    intro: "Someone booked out for a medical appointment is now listed under OTHERS in the parade state.",
+    items: [
+      { t: "🚪 Out for MA, listed under OTHERS", d: "When you book someone out for an outside appointment today, the parade state lists him under OTHERS with the appointment, time and place. The appointment still shows under MA too." }
+    ]
+  },
   {
     v: 176,
     date: "6 Dec 2026",
