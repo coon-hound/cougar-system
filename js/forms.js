@@ -2588,12 +2588,24 @@ function paradeOthersEntries(dateIso, away) {
   });
   for (const [d4, info] of outOfCampMap(dateIso)) {
     if (info.kind !== "bookedout") continue;
-    // An out-of-camp appointment is already filed under MA, carrying the OUT
-    // marker. Listing the same absence again here would read as two events.
+    // Booked out for an out-of-camp appointment today: the absence files under
+    // OTHERS like any book-out (owner's rule, 16 Dec 2026), described by the
+    // appointment itself. MA still lists the appointment, as it lists every
+    // upcoming one - MA says nothing about where someone is.
     const appt = STATE.appointments.find(a =>
       a.d4 === d4 && !a.resolved && a.outOfCamp && displayDateToISO(a.date) === dateIso
     );
-    if (appt) continue;
+    if (appt) {
+      out.push({
+        d4, section: "OTHERS",
+        desc: paradeDesc(null, "MA", appt.reason),
+        dates: [toDDMMYY(dateIso), appt.time ? pad4Time(appt.time) : ""].filter(Boolean).join(" "),
+        marker: paradeMarker("OTHERS", away.has(d4)),
+        location: appt.location || "",
+        absence: PARADE_ABSENCE_BOOKOUT
+      });
+      continue;
+    }
     out.push({
       d4, section: "OTHERS",
       desc: paradeDesc(null, (paradeSafeText(info.reason) || "OUT OF CAMP").toUpperCase(), ""),

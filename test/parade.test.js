@@ -216,14 +216,23 @@ module.exports = async function run() {
     ok(/^COMPANY: 2\/3$/m.test(out), "ticked returnee counts away: " + out);
   });
 
-  await test("an out-of-camp appointment is filed under MA, not twice", () => {
+  await test("booked out for an MA files under OTHERS, and MA still lists the appt", () => {
     const st = state();
     st.appointments.push({ id: 31, d4: "3405", reason: "Physio", date: "29 Jun 2026", time: "1400", location: "CGH", outOfCamp: true, resolved: false });
     const r = st.roster.find(x => x.id === "3405");
     r.outOfCamp = true; r.outSince = DATE; r.outReason = "Appt: Physio";
     const out = loadParade(st).generateParadeStateText("FP", DATE, "0730");
-    ok(/3405 REC LD GUY - MA \(Physio\) \(290626 1400\) OUT @ CGH/.test(section(out, "MA")), "MA line carries the OUT marker: " + section(out, "MA"));
-    ok(!/3405/.test(section(out, "OTHERS")), "the same absence is not repeated under OTHERS");
+    ok(/3405 REC LD GUY - MA \(Physio\) \(290626 1400\) @ CGH/.test(section(out, "OTHERS")), "OTHERS carries the MA book-out: " + section(out, "OTHERS"));
+    ok(!/3405 .* OUT/.test(section(out, "OTHERS")), "no OUT marker under OTHERS - the section already means out");
+    ok(/3405 REC LD GUY - MA \(Physio\) \(290626 1400\)/.test(section(out, "MA")), "MA still lists the appointment: " + section(out, "MA"));
+    ok(/^OTHERS: 1$/m.test(out), "listed once under OTHERS");
+  });
+
+  await test("an out-of-camp appt WITHOUT a book-out stays off OTHERS", () => {
+    const st = state();
+    st.appointments.push({ id: 32, d4: "3405", reason: "Physio", date: "29 Jun 2026", time: "1400", location: "CGH", outOfCamp: true, resolved: false });
+    const out = loadParade(st).generateParadeStateText("FP", DATE, "0730");
+    ok(!/3405/.test(section(out, "OTHERS")), "not booked out, not under OTHERS: " + section(out, "OTHERS"));
   });
 
   suite("parade: leave and duty split by section");
