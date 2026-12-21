@@ -45,7 +45,7 @@ const API_URL = localStorage.getItem(API_URL_KEY) || SUPABASE_API_URL;
 //   v6 "cougar-data-v6"  - before a man moved 7-2 -> 9-4 and a late enlistee joined 7-2
 //   v9 "cougar-data-v9"  - before a man moved 9-3 -> 9-2 (9307 -> 9210) and 9-3 closed up
 //   v10 "cougar-data-v10" - before 9-4 and 7-4 closed up behind departures (9406, 7402 posted out)
-const STORAGE_KEY = "cougar-data-v11";
+const STORAGE_KEY = "cougar-data-v12";
 const STORAGE_KEY_LEGACY = ["cougar-data", "cougar-data-v2", "cougar-data-v3", "cougar-data-v4", "cougar-data-v5", "cougar-data-v6", "cougar-data-v7", "cougar-data-v8", "cougar-data-v9", "cougar-data-v10"];
 const AUTH_KEY = "cougar-auth";
 const FILTER_KEY = "cougar-filter";
